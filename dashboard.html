@@ -363,24 +363,28 @@
   tbody tr:hover { background: rgba(148, 163, 184, .06); }
 
   /* ---------- 批次表：临近到期的行标识 ---------- */
-  /* 两档口径，互不重叠：
-     · due-soon / due-urgent —— **日历天** ≤7 / ≤3，与概览卡「即将到期（7天内）」
-       同口径（后端 compute_waste.soon_days）：这两类的行数应当**等于** at_risk_count，
-       对不上就说明两处口径写岔了。
+  /* 临近到期三档，互不重叠：
+     · due-imminent —— 剩余不足 24 小时，深红；due-urgent / due-soon —— ≤3 / ≤7 天，浅红 / 琥珀。
+       三类合计与概览卡「即将到期（7天内）」同口径（后端 compute_waste.soon_days）：
+       行数应当**等于** at_risk_count，对不上就说明两处口径写岔了。
      · due-holiday —— **超出 7 天但落在法定节假日**（v1.7.3 新增）。不参与上面那条判据：
        日历天会低估这类批次的紧迫感 —— 假期里用户不会打开工作台，
        可处理的工作日远少于天数（10/4 到期，中间隔着国庆 7 天假，实际只剩 3 个工作日）。 */
   /* 深底上的行染色 = 语义色半透明叠底（浅底的实色块在这里会"炸"成一片白斑） */
-  tbody tr.due-soon > td   { background: rgba(251, 191, 36, .07); }
-  tbody tr.due-urgent > td { background: rgba(248, 113, 113, .09); }
-  tbody tr.due-holiday > td { background: rgba(167, 139, 250, .08); }
+  tbody tr.due-soon > td     { background: rgba(251, 191, 36, .07); }
+  tbody tr.due-urgent > td   { background: rgba(248, 113, 113, .09); }
+  tbody tr.due-imminent > td { background: rgba(248, 113, 113, .15); }
+  tbody tr.due-holiday > td  { background: rgba(167, 139, 250, .08); }
   tbody tr.due-soon > td:first-child,
   tbody tr.due-urgent > td:first-child { box-shadow: inset 3px 0 0 var(--amber); }
-  tbody tr.due-urgent > td:first-child { box-shadow: inset 3px 0 0 var(--red); }
+  tbody tr.due-urgent > td:first-child,
+  tbody tr.due-imminent > td:first-child { box-shadow: inset 3px 0 0 var(--red); }
   tbody tr.due-holiday > td:first-child { box-shadow: inset 3px 0 0 var(--purple); }
   .due-tag { margin-left: 6px; padding: 1px 7px; border-radius: 20px; font-size: 11px; white-space: nowrap; }
   .due-tag.soon   { background: rgba(251, 191, 36, .12); color: #FCD34D; border: 1px solid rgba(251, 191, 36, .35); }
   .due-tag.urgent { background: rgba(248, 113, 113, .14); color: #FCA5A5; border: 1px solid rgba(248, 113, 113, .38); }
+  /* <24h 的时间标注再强一档：近实心红底 + 近白文字，与 1～3 天的浅红描边一眼可辨 */
+  .due-tag.imminent { background: rgba(248, 113, 113, .32); color: #FEE2E2; border: 1px solid rgba(248, 113, 113, .65); font-weight: 600; }
   .due-tag.holiday { background: rgba(167, 139, 250, .14); color: #C4B5FD; border: 1px solid rgba(167, 139, 250, .38); }
 
   /* 批次表的「假期内到期」汇总提示：把逐条的紫色标记换算成一句可行动的话 */
@@ -1797,8 +1801,9 @@
     };
     const rows = soon.map(function (p) {
       const g = dayGap(p.cycle_end);
+      const t = new Date(String(p.cycle_end).replace(' ', 'T')).getTime();
       const cls = g == null ? '' : (g <= 0 ? 'urgent' : (g === 1 ? 'soon' : ''));
-      const badge = g == null ? '' : (g <= 0 ? '今天' : (g === 1 ? '明天' : g + ' 天后'));
+      const badge = isNaN(t) ? '' : dueDurationText(t - now) + ' 后';
       return '<div class="exp-item ' + cls + '">' +
           '<div class="exp-l">' +
             '<div class="exp-name">' + (badge ? '<span class="exp-badge">' + badge + '</span>' : '') +
@@ -3076,9 +3081,19 @@
   // 「假期内到期」只看一个月内的假期 —— 更远的（如明年的春节）标了没有行动意义
   const DUE_HOLIDAY_MAX_DAYS = 30;
 
-  function dueText(days) {
-    const d = Math.ceil(days);
-    return d <= 0 ? '今天到期' : (d + ' 天后到期');
+  // 表格标签与到期弹框共用同一套剩余时间口径：不足 24 小时精确到「小时 + 分钟」，
+  // 避免还剩几小时也显示成「1 天后」；满 24 小时后仍按天向上取整。
+  function dueDurationText(ms) {
+    if (ms < 86400000) {
+      // 不足 1 分钟仍显示 1 分钟；不足 24 小时时封顶 23:59，不能四舍五入成「1 天」。
+      const minutes = Math.min(1439, Math.max(1, Math.floor(ms / 60000)));
+      return Math.floor(minutes / 60) + ' 小时 ' + (minutes % 60) + ' 分钟';
+    }
+    return Math.ceil(ms / 86400000) + ' 天';
+  }
+
+  function dueText(ms) {
+    return dueDurationText(ms) + ' 后到期';
   }
 
   // 到期日是否落在**法定节假日**（国务院安排，随 /api/overview 的 holidays 下发）。
@@ -3099,11 +3114,13 @@
   // 与 compute_waste 用同一份数据，避免时区/格式解析造成两处口径不一致。
   function dueInfo(p) {
     if (!p || !p.exp_ts || (p.remain || 0) <= 0) return null;   // 没余额的批次标了没意义
-    const days = (p.exp_ts - Date.now()) / 86400000;
+    const remainMs = p.exp_ts - Date.now();
+    const days = remainMs / 86400000;
     if (days < 0) return null;                                   // 已过期归「已过期」页签管
     const note = holidayName(p.exp_ts);
-    if (days <= DUE_URGENT_DAYS) return { cls: 'due-urgent', tag: 'urgent', text: dueText(days), note: note };
-    if (days <= DUE_SOON_DAYS) return { cls: 'due-soon', tag: 'soon', text: dueText(days), note: note };
+    if (days < 1) return { cls: 'due-imminent', tag: 'imminent', text: dueText(remainMs), note: note };
+    if (days <= DUE_URGENT_DAYS) return { cls: 'due-urgent', tag: 'urgent', text: dueText(remainMs), note: note };
+    if (days <= DUE_SOON_DAYS) return { cls: 'due-soon', tag: 'soon', text: dueText(remainMs), note: note };
     // 超出「临近」窗口，但落在法定节假日 —— 日历天**低估**了紧迫感：
     // 假期里你不会打开工作台，可处理的工作日远少于天数
     //（10/4 到期，中间隔着国庆 7 天假 → 实际只剩 3 个工作日，与 9/30 到期一样紧）。
