@@ -466,6 +466,21 @@ class Handler(http.server.BaseHTTPRequestHandler):
         return v not in ("0", "false", "False", "")
 
     def do_GET(self):
+        # 未捕获异常会**直接断开连接**，浏览器侧只看到 `TypeError: Failed to fetch`
+        # —— 前端只能把它解释成「服务没起来」，于是给出「请双击启动器」这种
+        # 完全跑偏的建议（2026-11-30：服务好好跑着，真因是接口里的 TypeError）。
+        # 兜底成 JSON 500 + 一句可读的异常，让页面能说出真实原因。
+        try:
+            self._do_get()
+        except Exception as e:  # noqa: BLE001 - 兜底，不吞掉：照常写日志
+            import traceback
+            traceback.print_exc()
+            try:
+                self._send_json(_err_payload("服务端异常：%s: %s" % (type(e).__name__, e)), 500)
+            except Exception:
+                pass
+
+    def _do_get(self):
         parsed = urlparse(self.path)
         path = parsed.path
         qs = parse_qs(parsed.query)

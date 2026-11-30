@@ -433,6 +433,34 @@ WorkBuddy 客户端自 2026-09-26 起把凭据**加密落盘**，本技能原先
 
 ## 九、更新日志
 
+### v1.7.35 — 概览整页报红：`"checkin_dates": null` 撞上 `get(k, [])` 的默认值
+
+用户看到的是：页面全红、每块都「Failed to fetch」、顶部一行「**无法连接本地服务：请双击桌面启动器**」。
+服务其实跑得好好的——那句话把人引向了完全错误的动作。
+
+**真因只有一行**。签到接口在「当期无签到记录」时下发 `"checkin_dates": null`，而代码写的是：
+
+```python
+checkin_dates_raw = st.get("checkin_dates", [])   # ← 键存在、值是 None 时返回 None
+accumulated_checkin = accumulate_checkin(list(checkin_dates_raw) + …)
+# TypeError: 'NoneType' object is not iterable
+```
+
+`dict.get(k, default)` 的默认值**只在键缺失时生效**，键存在且值为 `null` 时照样返回 `None`。
+对外来 JSON，这里只能用 `st.get("checkin_dates") or []`。
+
+**为什么这个错误看起来像「服务没起来」**：未捕获异常让请求线程直接断开连接，
+浏览器侧只会得到 `TypeError: Failed to fetch`——和「连不上 8090」在 JS 里是同一个异常。
+前端于是给了「请双击启动器」的建议，而真相是接口里抛了个 TypeError。
+
+所以这版除了修那个 `or []`，还补了两处「让下次崩得可读」：
+
+- `serve.py`：`do_GET` 包一层兜底，异常不再断连，改为 `500` + `{"error": "服务端异常：TypeError: …"}`
+- `dashboard.html`：非 2xx 也读响应体，把服务端那句 `error` 显示出来，而不是只抛 `HTTP 500`
+
+**留下的规矩**：`get(k, default)` 只保证「键不存在」，「值为 None」得靠 `or default`。
+凡是外部接口来的字段，默认值一律写成 `or`。
+
 ### v1.7.34 — 2027 年节假日表：按国办通知补录，长假顺延不再静默失效
 
 2026-11-05 国务院办公厅发布《关于2027年部分节假日安排的通知》，本次按通知把 2027 全年安排补录进

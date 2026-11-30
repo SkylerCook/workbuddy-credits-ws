@@ -2968,7 +2968,10 @@ def build_dashboard_data(token, uid, account, sync_days=None, hub=None, fresh=()
     # ③ 从资源包反推 —— ③ 是关键：接口只给当期，本地累积从首次调用才开始，
     #    只有服务端的包记录能跨设备回溯更早的历史（实测可到 2026-04-03）。
     daily_credit_val = st.get("daily_credit", 0) or 0
-    checkin_dates_raw = st.get("checkin_dates", [])
+    # `or []` 不能省：接口会把「当期无签到记录」发成 **`"checkin_dates": null`**，
+    # 而 `get(k, [])` 的默认值只在**键缺失**时生效，键存在且为 null 时仍返回 None
+    # → `list(None)` 直接抛 TypeError，整个概览接口挂掉（2026-11-30 的现场）。
+    checkin_dates_raw = st.get("checkin_dates") or []
     pkg_checkin = derive_checkin_dates(
         (l6_lists.get("valid") or []) + (l6_lists.get("expired") or []), daily_credit_val)
     accumulated_checkin = accumulate_checkin(
@@ -3105,7 +3108,7 @@ def build_dashboard_data(token, uid, account, sync_days=None, hub=None, fresh=()
             "daily_credit": st.get("daily_credit", 0),
             "activity_name": st.get("activity_name", ""),
             "theme_name": st.get("theme_name", ""),
-            "checkin_dates": st.get("checkin_dates", []),
+            "checkin_dates": st.get("checkin_dates") or [],
             "week_progress": st.get("week_progress", []),
             "start_time": st.get("start_time", ""),
             "end_time": st.get("end_time", ""),

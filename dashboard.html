@@ -3731,8 +3731,12 @@
     const url = '/api/' + panel + (fresh ? '?fresh=1' : '');
     return fetchWithTimeout(url, 60000)
       .then(function (r) {
-        if (!r.ok) throw new Error('HTTP ' + r.status);
-        return r.json();
+        // 非 2xx 也要读 body：服务端兜底会回 {error:"服务端异常：TypeError: …"}，
+        // 只抛「HTTP 500」等于把唯一有用的信息丢掉了。
+        return r.json().catch(function () { return null; }).then(function (d) {
+          if (!r.ok) throw new Error((d && d.error) || ('HTTP ' + r.status));
+          return d;
+        });
       })
       .then(function (d) {
         // 会话过期要先于普通错误处理：给用户一个可点的动作，而不是一句冷冰冰的报错

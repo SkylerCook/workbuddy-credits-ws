@@ -325,6 +325,16 @@ soon+urgent 行数 == `at_risk_count`），不靠目测。
   报错文案要能指向「启动服务」而不是「跑 render」（v1.5.3 修正过这个误导）
 - **serve.py 常驻，不重启不加载新码**；**自更新陷阱**：Release 包内 `update.py` 会覆盖
   本地版本，修复须先发新版
+- **`dict.get(k, default)` 不管「值是 None」**（v1.7.35，代价：概览接口整页 500）：
+  签到接口在「当期无签到记录」时下发 `"checkin_dates": null`，`st.get("checkin_dates", [])`
+  返回的正是 `None` → `list(None)` 抛 TypeError。**外部接口来的字段，默认值一律写 `or`**：
+  `st.get(k) or []` / `st.get(k) or 0`。同理 `st.get("daily_credit", 0)` 也不是安全写法
+- **未捕获异常会伪装成「服务没起来」**（v1.7.35 一并修）：handler 抛异常时 socketserver
+  直接断开连接，浏览器只看到 `TypeError: Failed to fetch`——与「连不上 8090」在 JS 侧是
+  同一个异常，前端据此显示「请双击启动器」，把人引向错误动作。`serve.py::do_GET` 已加兜底
+  （500 + `{"error": "服务端异常：…"}`），`fetchPanel` 也改成非 2xx 时读 body 里的 error。
+  **排查口诀**：看到 `Failed to fetch` 先 curl `/api/version` —— 有响应就是服务端的错，
+  不是服务没起
 - **`stop_service()` 的返回值不能当「成/败」用**（v1.7.30，代价：工作台内「立即升级」
   全程静默失败，用户必须再双击启动器）：它返回的是**被强杀的 PID 列表**，而礼貌停机
   （`/api/quit`）成功时这个列表**必然为空** → 主流程 `if not killed:` 把「已停干净」
